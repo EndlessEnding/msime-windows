@@ -106,6 +106,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
+          fetch-tags: true
       - name: Stamp the nightly version into the resource
         shell: pwsh
         run: |
@@ -164,6 +165,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
+          fetch-tags: true
       - name: Stamp the nightly version into the resource
         shell: pwsh
         run: |
@@ -251,6 +253,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
+          fetch-tags: true
       - name: Read the nightly version
         id: version
         shell: pwsh

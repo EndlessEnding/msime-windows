@@ -1,22 +1,25 @@
 #!/usr/bin/env python3
-"""Derive the dev-build version from version.txt.
+"""Derive the dev-build version from version.txt and release git tags.
 
-The release owns version.txt (release-please), and dev builds must never masquerade as one.
-The dev number keeps the release base for human recognition and appends a date and the short
-commit: 0.7.1-dev.20261019.7fa6fb1a.
+The release owns version.txt (release-please) and vMAJOR.MINOR.PATCH tags, and dev builds must
+never masquerade as one. Local SimplySign releases may tag vMAJOR.MINOR.PATCH without bumping
+version.txt on develop, so the base version takes the higher of version.txt and the latest
+vMAJOR.MINOR.PATCH git tag (falling back to version.txt when tags are unavailable). The dev
+number keeps that release base for human recognition and appends a date and the short commit:
+0.15.0-dev.20261019.7fa6fb1a.
 
 The strings go to the installer name and the settings page. The TSF DLL's VERSIONINFO quad has
-four 16-bit fields, so the date compresses to YYMMDD in the fourth slot: 0.7.1.261019. yy > 79
+four 16-bit fields, so the date compresses to YYMMDD in the fourth slot: 0.15.0.261019. yy > 79
 sorts above every year this product exists, and any real release leaves that slot at 0, so a dev
 DLL always reads as newer than its own base and older than the next release. The settings page's
-parseVersion strips the -dev suffix and compares 0.7.1, which is why the update check stays quiet.
+parseVersion strips the -dev suffix and compares 0.15.0, which is why the update check stays quiet.
 
 Windows filenames and Inno Setup accept the dots in the short hash; a detached HEAD (workflow
 dispatch on a raw SHA) falls back to the first twelve hex digits.
 
     python scripts/dev-build-version.py                  # all three outputs, one per line
-    python scripts/dev-build-version.py --display        # 0.7.1-dev.20261019.7fa6fb1a
-    python scripts/dev-build-version.py --base           # 0.7.1
+    python scripts/dev-build-version.py --display        # 0.15.0-dev.20261019.7fa6fb1a
+    python scripts/dev-build-version.py --base           # 0.15.0
     python scripts/dev-build-version.py --date           # 261019
 """
 
@@ -33,17 +36,55 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 VERSION_FILE = REPO_ROOT / "version.txt"
 
 SEMVER = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+RELEASE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 SHORT_SHA = re.compile(r"^[0-9a-f]{7,40}$")
 
 
-def read_base() -> tuple[str, str, str]:
-    if not VERSION_FILE.is_file():
-        raise SystemExit(f"error: {VERSION_FILE} is missing")
-    raw = VERSION_FILE.read_text(encoding="utf-8").strip()
+def version_key(version: tuple[str, str, str]) -> tuple[int, int, int]:
+    return (int(version[0]), int(version[1]), int(version[2]))
+
+
+def read_base(version_file: Path = VERSION_FILE) -> tuple[str, str, str]:
+    if not version_file.is_file():
+        raise SystemExit(f"error: {version_file} is missing")
+    raw = version_file.read_text(encoding="utf-8").strip()
     match = SEMVER.match(raw)
     if not match:
         raise SystemExit(f"error: version.txt must hold MAJOR.MINOR.PATCH, got {raw!r}")
     return match.groups()
+
+
+def read_latest_release_tag(repo_root: Path = REPO_ROOT) -> tuple[str, str, str] | None:
+    try:
+        result = subprocess.run(
+            ["git", "tag", "--list", "v*"],
+            cwd=repo_root,
+            capture_output=True,
+            text=True,
+        )
+    except OSError:
+        return None
+    if result.returncode != 0:
+        return None
+
+    latest: tuple[str, str, str] | None = None
+    for line in result.stdout.splitlines():
+        match = RELEASE_TAG.match(line.strip())
+        if not match:
+            continue
+        candidate = match.groups()
+        if latest is None or version_key(candidate) > version_key(latest):
+            latest = candidate
+    return latest
+
+
+def resolve_base(
+    file_version: tuple[str, str, str],
+    tag_version: tuple[str, str, str] | None,
+) -> tuple[str, str, str]:
+    if tag_version is not None and version_key(tag_version) > version_key(file_version):
+        return tag_version
+    return file_version
 
 
 def read_short_sha(explicit: str | None) -> str:
@@ -87,7 +128,7 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    base = read_base()
+    base = resolve_base(read_base(), read_latest_release_tag())
     display, date = build(base, datetime.date.today(), read_short_sha(args.commit), args.channel)
     if args.display:
         print(display)
