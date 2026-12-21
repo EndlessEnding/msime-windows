@@ -169,6 +169,8 @@ struct WordLatticeOptions
     // 切分里有 t、k 这类单字母段、且它们都能被字母词（latin_words）覆盖时由调用方置位：
     // merge_lattice_candidates 平时只接受全是完整音节的切分，置位后也解这条切分。
     bool allow_latin_segments = false;
+    // 允许双拼混合声母等非完整音节段进入词格解码，不改变全拼默认准入规则。
+    bool allow_incomplete_segments = false;
     // 跨按键复用的解码状态，见 WordLatticeDecodeCache。为空时每次从头解码。有句中辅助码约束时不用它。
     WordLatticeDecodeCache *decode_cache = nullptr;
 };

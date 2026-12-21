@@ -101,16 +101,17 @@ using CharReadingTotals = std::unordered_map<std::string, std::int64_t>;
 // 出厂权重的量级可以忽略，这里只要分出「大」读 da 还是读 tai 这种数量级上的差别。
 std::shared_ptr<const CharReadingTotals> load_char_reading_totals(sqlite3 *db);
 
-// 词格的跨度查询：只返回键与跨度完全相等的行，没有前缀区间与简拼降级——整句
-// 联想出来的每个词，读音都必须精确对上用户敲的那段拼音。因此也不需要 QuerySource：
-// 区分全拼/双拼的只有简拼那几级。
-// 开着模糊音时同时收跨度的模糊变体：行的 key 是词库里的真实读音，每个与敲出读音不同的音节
+// 词格的跨度查询：完整音节跨度只返回键与跨度完全相等的行，没有前缀区间与简拼降级——
+// 避免 gun'qi 这类完整跨度被 gun'qiu 污染。含不完整段（简拼声母）的跨度按 source 分流：
+// 全拼走混合简拼查询，双拼严格区分单字母与 zh/ch/sh 声母，均保留词库行自带的完整 key。
+// 开着模糊音时（仅完整跨度）同时收跨度的模糊变体：行的 key 是词库里的真实读音，每个与敲出读音不同的音节
 // 在 penalty 上记一份 kFuzzyLatticePenaltyLog。整句的 canonical_pinyin 因此落在真实读音上，
 // 选中后造词不会把错音写进词库。
 // 给了 char_totals 时，单字行按这个字少见的读音在 penalty 上扣分（见 quanpin_query.cpp 的
 // rare_char_reading_penalty）。
 WordLatticeLookup make_lattice_db_lookup(sqlite3 *db, std::unordered_map<std::string, sqlite3_stmt *> &statement_cache,
                                          int span_limit, metasequoia::FuzzyPinyinOptions fuzzy = {},
-                                         std::shared_ptr<const CharReadingTotals> char_totals = nullptr);
+                                         std::shared_ptr<const CharReadingTotals> char_totals = nullptr,
+                                         QuerySource source = QuerySource::Quanpin);
 
 } // namespace quanpin

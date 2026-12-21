@@ -258,6 +258,7 @@ vector<ShuangpinDictionary::WordItem> ShuangpinDictionary::generateSeries( //
         // 贪心切分本身就留下了字母段（小鹤 mdyijmtxu 切成 md'yi'jm't'xu），同全拼，见 QuanpinDictionary::query_series。
         lattice_options.allow_latin_segments = !quanpin::has_only_complete_pinyin_segments(quanpin_syllables) &&
                                                latin_words()->covers_incomplete_segments(quanpin_syllables);
+        lattice_options.allow_incomplete_segments = quanpin::shuangpin_lattice_accepts_segments(quanpin_syllables);
         if (has_collocation)
         {
             // 跨按键记忆，与直接辅助码解析器共用同一份，见 collocation_scoring.h。
@@ -1250,7 +1251,7 @@ quanpin::WordLatticeLookup ShuangpinDictionary::lattice_lookup(int limit)
         char_reading_totals_ = quanpin::load_char_reading_totals(quanpin_db_);
     }
     auto db_lookup = quanpin::make_lattice_db_lookup(quanpin_db_, quanpin_statement_cache_, limit, fuzzy_pinyin_,
-                                                     char_reading_totals_);
+                                                     char_reading_totals_, quanpin::QuerySource::Shuangpin);
     // 字母词，见 QuanpinDictionary::lattice_lookup。
     // 按值捕获：下面清缓存（reset_cache_if_database_changed）会让字母词重读，这个查询函数仍用它拿到的那一份。
     quanpin::WordLatticeLookup lookup = [this, latin = latin_words(),

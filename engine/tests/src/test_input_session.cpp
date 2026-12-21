@@ -4149,6 +4149,155 @@ int run_test()
     require(missing_emoji_result.handled && missing_emoji_result.diagnostic.has_value() &&
                 missing_emoji_session.candidates().empty(),
             "A missing Emoji database did not report a non-blocking diagnostic.");
+
+    // 简拼 / 全简混拼与双拼混合声母词格整句测试
+    {
+        require(quanpin::lattice_accepts_pinyin_segments({"nao", "ma", "l", "zhen", "s"}),
+                "Mixed jianpin with multiple initials must be accepted by the Quanpin lattice.");
+        require(quanpin::lattice_accepts_pinyin_segments({"nao", "ma", "l", "zhen", "shi"}),
+                "A single middle initial must be accepted by the Quanpin lattice.");
+        require(!quanpin::lattice_accepts_pinyin_segments({"nao", "ma", "le", "z"}),
+                "A single trailing incomplete syllable must not enter the Quanpin lattice.");
+        require(!quanpin::lattice_accepts_pinyin_segments({"g", "k", "t"}),
+                "Pure jianpin must not enter the Quanpin lattice.");
+        require(!quanpin::lattice_accepts_pinyin_segments({"he", "l", "lo"}),
+                "A 3-segment middle initial must not enter the Quanpin lattice.");
+        require(quanpin::shuangpin_lattice_accepts_segments({"nao", "ma", "l", "zhen", "sh"}),
+                "Shuangpin mixed initials must be accepted.");
+        require(quanpin::shuangpin_lattice_accepts_segments({"n", "h"}),
+                "Shuangpin pure strict initials must be accepted.");
+        require(!quanpin::shuangpin_lattice_accepts_segments({"ni", "hao"}),
+                "Complete syllables should not be classified as Shuangpin incomplete segments.");
+
+        const std::filesystem::path jianpin_lattice_dir = data_directory / "jianpin-lattice";
+        std::filesystem::create_directories(jianpin_lattice_dir);
+        {
+            Database database(jianpin_lattice_dir / "msime.db");
+            database.execute("BEGIN;"
+                             "CREATE TABLE tbl_1_n(key TEXT,jp TEXT,value TEXT,weight INTEGER);"
+                             "INSERT INTO tbl_1_n VALUES('nao','n','闹',500);"
+                             "INSERT INTO tbl_1_n VALUES('ni','n','你',600);"
+                             "CREATE TABLE tbl_1_m(key TEXT,jp TEXT,value TEXT,weight INTEGER);"
+                             "INSERT INTO tbl_1_m VALUES('ma','m','麻',300);"
+                             "INSERT INTO tbl_1_m VALUES('ma','m','吗',400);"
+                             "CREATE TABLE tbl_1_l(key TEXT,jp TEXT,value TEXT,weight INTEGER);"
+                             "INSERT INTO tbl_1_l VALUES('le','l','了',800);"
+                             "CREATE TABLE tbl_1_z(key TEXT,jp TEXT,value TEXT,weight INTEGER);"
+                             "INSERT INTO tbl_1_z VALUES('zhen','z','真',500);"
+                             "CREATE TABLE tbl_1_s(key TEXT,jp TEXT,value TEXT,weight INTEGER);"
+                             "INSERT INTO tbl_1_s VALUES('shi','s','是',900);"
+                             "INSERT INTO tbl_1_s VALUES('si','s','思',200);"
+                             "CREATE TABLE tbl_1_g(key TEXT,jp TEXT,value TEXT,weight INTEGER);"
+                             "INSERT INTO tbl_1_g VALUES('ge','g','个',500);"
+                             "CREATE TABLE tbl_1_k(key TEXT,jp TEXT,value TEXT,weight INTEGER);"
+                             "INSERT INTO tbl_1_k VALUES('ke','k','可',500);"
+                             "CREATE TABLE tbl_1_t(key TEXT,jp TEXT,value TEXT,weight INTEGER);"
+                             "INSERT INTO tbl_1_t VALUES('ta','t','他',500);"
+                             "CREATE TABLE tbl_2_n(key TEXT,jp TEXT,value TEXT,weight INTEGER);"
+                             "INSERT INTO tbl_2_n VALUES('nao''ma','nm','闹麻',1000);"
+                             "INSERT INTO tbl_2_n VALUES('ni''shi','ns','你是',900);"
+                             "INSERT INTO tbl_2_n VALUES('ni''si','ns','你思',300);"
+                             "CREATE TABLE tbl_2_z(key TEXT,jp TEXT,value TEXT,weight INTEGER);"
+                             "INSERT INTO tbl_2_z VALUES('zhen''shi','zs','真是',1000);"
+                             "COMMIT;");
+        }
+
+        metasequoia::RuntimePaths lattice_paths;
+        lattice_paths.resources = jianpin_lattice_dir;
+        lattice_paths.user_data = jianpin_lattice_dir;
+        lattice_paths.cache = jianpin_lattice_dir;
+        lattice_paths.dictionaries = jianpin_lattice_dir;
+
+        SentenceAssociationOptions association;
+        association.word_lattice = true;
+        association.google = false;
+
+        // 全简混拼（关闭全部自动纠错）
+        {
+            metasequoia::InputSession session(SchemeType::Quanpin, GetXiaoheShuangpinProfile(), lattice_paths);
+            session.set_candidate_learning_enabled(false);
+            session.set_sentence_association(association);
+            type(session, "naomalzhens");
+            const auto &candidates = session.candidates();
+            const auto found = std::find_if(candidates.begin(), candidates.end(), [](const WordItem &item) {
+                return item.source == CandidateSource::Generated && item.word == "闹麻了真是";
+            });
+            require(found != candidates.end() && found->canonical_pinyin == "nao'ma'le'zhen'shi",
+                    "Quanpin mixed jianpin 'naomalzhens' must decode via the lattice with canonical pinyin.");
+        }
+
+        // 句中单简拼
+        {
+            metasequoia::InputSession session(SchemeType::Quanpin, GetXiaoheShuangpinProfile(), lattice_paths);
+            session.set_candidate_learning_enabled(false);
+            session.set_sentence_association(association);
+            type(session, "naomalzhenshi");
+            const auto &candidates = session.candidates();
+            const auto found = std::find_if(candidates.begin(), candidates.end(), [](const WordItem &item) {
+                return item.source == CandidateSource::Generated && item.word == "闹麻了真是";
+            });
+            require(found != candidates.end() && found->canonical_pinyin == "nao'ma'le'zhen'shi",
+                    "Quanpin single middle initial 'naomalzhenshi' must decode via the lattice with canonical pinyin.");
+        }
+
+        // 纯简拼不触发全拼词格
+        {
+            metasequoia::InputSession session(SchemeType::Quanpin, GetXiaoheShuangpinProfile(), lattice_paths);
+            session.set_candidate_learning_enabled(false);
+            session.set_sentence_association(association);
+            type(session, "gkt");
+            const auto &candidates = session.candidates();
+            const bool has_generated = std::any_of(candidates.begin(), candidates.end(), [](const WordItem &item) {
+                return item.source == CandidateSource::Generated;
+            });
+            require(!has_generated, "Pure jianpin 'gkt' must not generate a Quanpin lattice sentence.");
+        }
+
+        // 双拼跨度严格区分 s 与 sh
+        {
+            sqlite3 *raw_db = nullptr;
+            const std::string db_path = metasequoia::path_to_utf8(jianpin_lattice_dir / "msime.db");
+            require(sqlite3_open(db_path.c_str(), &raw_db) == SQLITE_OK,
+                    "Failed to open jianpin lattice fixture DB for Shuangpin span lookup.");
+            std::unordered_map<std::string, sqlite3_stmt *> stmt_cache;
+            const auto lookup = quanpin::make_lattice_db_lookup(raw_db, stmt_cache, 32, {}, nullptr,
+                                                                quanpin::QuerySource::Shuangpin);
+            const auto s_rows = lookup({"s"});
+            const auto sh_rows = lookup({"sh"});
+            for (auto &[sql, stmt] : stmt_cache)
+            {
+                sqlite3_finalize(stmt);
+            }
+            sqlite3_close(raw_db);
+
+            const auto contains_value = [](const std::vector<quanpin::LatticeLexeme> &rows, const std::string &word) {
+                return std::any_of(rows.begin(), rows.end(),
+                                   [&](const quanpin::LatticeLexeme &row) { return row.value == word; });
+            };
+            require(contains_value(s_rows, "思") && !contains_value(s_rows, "是"),
+                    "Shuangpin lattice lookup for 's' must match 'si' and exclude 'shi'.");
+            require(contains_value(sh_rows, "是") && !contains_value(sh_rows, "思"),
+                    "Shuangpin lattice lookup for 'sh' must match 'shi' and exclude 'si'.");
+        }
+
+        // 小鹤双拼混合声母端到端：ni + s 必须走词格且严格区分 s/sh
+        {
+            metasequoia::InputSession session(SchemeType::Shuangpin, GetXiaoheShuangpinProfile(), lattice_paths);
+            session.set_shuangpin_helpcode_enabled(false);
+            session.set_candidate_learning_enabled(false);
+            session.set_sentence_association(association);
+            type(session, "nis");
+            const auto &candidates = session.candidates();
+            const auto found_si = std::find_if(candidates.begin(), candidates.end(), [](const WordItem &item) {
+                return item.source == CandidateSource::Generated && item.word == "你思";
+            });
+            const bool found_shi = std::any_of(candidates.begin(), candidates.end(), [](const WordItem &item) {
+                return item.source == CandidateSource::Generated && item.word == "你是";
+            });
+            require(found_si != candidates.end() && found_si->canonical_pinyin == "ni'si" && !found_shi,
+                    "Xiaohe Shuangpin mixed-initial 'nis' must decode to '你思' (ni'si) via the lattice.");
+        }
+    }
 #endif
 
     return 0;

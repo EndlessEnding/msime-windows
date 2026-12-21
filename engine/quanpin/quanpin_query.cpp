@@ -1508,9 +1508,10 @@ double rare_char_reading_penalty(const LatticeLexeme &lexeme, const CharReadingT
 
 WordLatticeLookup make_lattice_db_lookup(sqlite3 *db, std::unordered_map<std::string, sqlite3_stmt *> &statement_cache,
                                          int span_limit, metasequoia::FuzzyPinyinOptions fuzzy,
-                                         std::shared_ptr<const CharReadingTotals> char_totals)
+                                         std::shared_ptr<const CharReadingTotals> char_totals, QuerySource source)
 {
-    return [db, &statement_cache, span_limit, fuzzy, char_totals = std::move(char_totals)](const Segments &span) {
+    return [db, &statement_cache, span_limit, fuzzy, char_totals = std::move(char_totals),
+            source](const Segments &span) {
         // ü 的两种写法归一到词库存的那一种。intact_pinyin_list() 两种都认，可词库只存
         // 一种：切出来的 jv、lue 这类音节一行都查不到，精确键查询查空，整个词格就断在
         // 这里——wo'men'lue'de 解不出任何路径，长句联想直接消失。这不是模糊音降级，lue
@@ -1519,6 +1520,79 @@ WordLatticeLookup make_lattice_db_lookup(sqlite3 *db, std::unordered_map<std::st
         normalized.reserve(span.size());
         for (const auto &syllable : span)
             normalized.push_back(canonical_umlaut_spelling(syllable));
+
+        if (!has_only_complete_pinyin_segments(normalized))
+        {
+            if (db == nullptr || normalized.empty() || span_limit <= 0)
+                return std::vector<LatticeLexeme>{};
+            const auto &prefixes = prefix_pinyin_set();
+            if (!std::all_of(normalized.begin(), normalized.end(),
+                             [&](const std::string &segment) { return prefixes.count(segment) != 0; }))
+                return std::vector<LatticeLexeme>{};
+
+            std::vector<KeyedQueryItem> rows;
+            if (source == QuerySource::Quanpin)
+            {
+                rows = query_segments_keyed_flat(normalized, db, statement_cache, span_limit, QuerySource::Quanpin);
+            }
+            else
+            {
+                const auto &valid_pinyin = intact_pinyin_set();
+                const bool valid_shuangpin_span = std::all_of(normalized.begin(), normalized.end(),
+                                                              [&](const std::string &segment) {
+                                                                  return valid_pinyin.count(segment) != 0 ||
+                                                                         is_strict_shuangpin_initial(segment);
+                                                              });
+                if (!valid_shuangpin_span)
+                    return std::vector<LatticeLexeme>{};
+
+                const bool all_leading_intact =
+                    std::all_of(normalized.begin(), normalized.end() - 1,
+                                [&](const std::string &segment) { return valid_pinyin.count(segment) != 0; });
+                if (all_leading_intact && is_strict_shuangpin_initial(normalized.back()))
+                {
+                    std::unordered_set<std::string> seen_syllables;
+                    std::vector<Segments> expanded_keys;
+                    for (const auto &cand : intact_pinyin_list())
+                    {
+                        if (extract_initial_token(cand) != normalized.back())
+                            continue;
+                        std::string canonical = canonical_umlaut_spelling(cand);
+                        if (!seen_syllables.insert(canonical).second)
+                            continue;
+                        Segments key(normalized.begin(), normalized.end() - 1);
+                        key.push_back(std::move(canonical));
+                        expanded_keys.push_back(std::move(key));
+                    }
+                    rows = query_exact_segmentations_keyed_flat(expanded_keys, db, statement_cache, span_limit);
+                }
+                else
+                {
+                    const std::string table = build_table_name_impl(normalized);
+                    const std::string jp = segments_to_jianpin_impl(normalized);
+                    if (!table.empty() && !jp.empty())
+                    {
+                        const std::string jp_sql = "SELECT \"key\", \"value\", \"weight\" FROM \"" + table +
+                                                   "\" WHERE \"jp\" = ? ORDER BY \"weight\" DESC LIMIT ?";
+                        rows = filter_mixed_jianpin_rows(
+                            run_keyed_query(db, statement_cache, jp_sql, jp,
+                                            build_mixed_jianpin_scan_limit(span_limit)),
+                            normalized, span_limit, QuerySource::Shuangpin);
+                    }
+                }
+            }
+
+            std::vector<LatticeLexeme> lexemes;
+            lexemes.reserve(rows.size());
+            for (const auto &row : rows)
+            {
+                LatticeLexeme lexeme{row.key, row.value, row.weight};
+                if (span.size() == 1)
+                    lexeme.penalty += rare_char_reading_penalty(lexeme, char_totals.get());
+                lexemes.push_back(std::move(lexeme));
+            }
+            return lexemes;
+        }
 
         // 词格只收「键与跨度完全相等」的行。query_segments_keyed_flat 是带降级的
         // 查询：精确键查不到就退到前缀区间扫描（key >= "gun'qi" AND key < …），

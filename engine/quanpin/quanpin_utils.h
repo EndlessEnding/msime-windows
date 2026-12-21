@@ -26,6 +26,15 @@ const std::vector<std::string> &intact_pinyin_list();
 const std::unordered_set<std::string> &intact_pinyin_set();
 const std::unordered_set<std::string> &prefix_pinyin_set();
 bool has_only_complete_pinyin_segments(const Segments &segments);
+// 句中只有一个声母缩写（单字母或 zh/ch/sh 前缀），且首段与末尾两段都是完整合法音节。
+bool has_single_middle_initial(const Segments &segments);
+// 全拼词格准入谓词：全完整放行；恰 1 个不完整段委托 has_single_middle_initial；
+// >=2 个不完整段要求总段数 >=3、至少 1 个完整音节且全部段属于合法拼音前缀（拒绝纯简拼）。
+bool lattice_accepts_pinyin_segments(const Segments &segments);
+// 双拼严格声母：非完整音节，且为单字母或 zh/ch/sh 并属于合法拼音前缀。
+bool is_strict_shuangpin_initial(const std::string &segment);
+// 双拼词格混合声母准入：至少 2 段、含至少 1 个非完整段，且每段要么完整要么为严格声母。
+bool shuangpin_lattice_accepts_segments(const Segments &segments);
 // 0: no literal mixed match; 1: whole input; 2: one unfinished 1-2-letter syllable remains.
 // Both full syllables and single-letter initials must match the candidate's canonical key.
 unsigned literal_mixed_pinyin_match(const std::string &raw, const std::string &code, const std::string &canonical);

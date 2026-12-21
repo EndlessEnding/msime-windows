@@ -282,6 +282,41 @@ bool covers_all_syllables(const WordItem &item, size_t n_syllables)
     return false;
 }
 
+bool matches_mixed_canonical_key(const std::string &canonical_pinyin, const Segments &syllables)
+{
+    if (canonical_pinyin.empty() || syllables.empty())
+        return false;
+    std::vector<std::string> actual;
+    size_t start = 0;
+    while (true)
+    {
+        const size_t pos = canonical_pinyin.find('\'', start);
+        if (pos == std::string::npos)
+        {
+            actual.push_back(canonical_pinyin.substr(start));
+            break;
+        }
+        actual.push_back(canonical_pinyin.substr(start, pos - start));
+        start = pos + 1;
+    }
+    if (actual.size() != syllables.size())
+        return false;
+    const auto &valid_pinyin = intact_pinyin_set();
+    for (size_t i = 0; i < syllables.size(); ++i)
+    {
+        if (valid_pinyin.count(syllables[i]) != 0)
+        {
+            if (actual[i] != canonical_umlaut_spelling(syllables[i]))
+                return false;
+        }
+        else if (actual[i].empty() || actual[i].rfind(syllables[i], 0) != 0)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 size_t generated_sentence_insert_position(const std::vector<WordItem> &candidates, const Segments &syllables)
@@ -294,11 +329,16 @@ size_t generated_sentence_insert_position(const std::vector<WordItem> &candidate
     // 的「滚球」——同样 2 个音节 2 个字，按音节数判会被误认成精确命中，把整句压到
     // 它们后面。模糊音展开出来的行同理，键与输入不同，也不该挡住整句。
     const std::string typed_key = join_span(syllables);
+    const bool complete = has_only_complete_pinyin_segments(syllables);
     const auto is_exact_full_key_hit = [&](const WordItem &item) {
         if (item.source != CandidateSource::Database && item.source != CandidateSource::UserDatabase)
             return false;
         if (!item.canonical_pinyin.empty())
-            return item.canonical_pinyin == typed_key;
+        {
+            if (complete)
+                return item.canonical_pinyin == typed_key;
+            return matches_mixed_canonical_key(item.canonical_pinyin, syllables);
+        }
         // 没带 canonical key 的行无从比对，退回旧的字数判断。词典层现在每一行都带
         // key，这条只为不给历史路径制造回归。
         return covers_all_syllables(item, syllables.size());
@@ -629,7 +669,8 @@ void merge_lattice_candidates(std::vector<WordItem> &candidates, const Segments 
 {
     if (!lookup || syllables.size() < 2)
         return;
-    if (!options.allow_latin_segments && !has_only_complete_pinyin_segments(syllables))
+    if (!options.allow_latin_segments && !options.allow_incomplete_segments &&
+        !lattice_accepts_pinyin_segments(syllables))
         return;
 
     auto paths =

@@ -211,6 +211,110 @@ bool has_only_complete_pinyin_segments(const Segments &segments)
                        [&](const std::string &segment) { return valid_pinyin.find(segment) != valid_pinyin.end(); });
 }
 
+namespace
+{
+bool is_two_letter_initial_token(const std::string &segment)
+{
+    return segment == "zh" || segment == "ch" || segment == "sh";
+}
+} // namespace
+
+bool has_single_middle_initial(const Segments &segments)
+{
+    if (segments.size() < 4)
+    {
+        return false;
+    }
+    const auto &valid_pinyin = intact_pinyin_set();
+    const auto &prefixes = prefix_pinyin_set();
+    const size_t n = segments.size();
+    if (valid_pinyin.count(segments.front()) == 0 || valid_pinyin.count(segments[n - 2]) == 0 ||
+        valid_pinyin.count(segments[n - 1]) == 0)
+    {
+        return false;
+    }
+    size_t incomplete_count = 0;
+    for (size_t i = 1; i + 2 < n; ++i)
+    {
+        const auto &segment = segments[i];
+        if (valid_pinyin.count(segment) != 0)
+        {
+            continue;
+        }
+        if ((segment.size() != 1 && !is_two_letter_initial_token(segment)) || prefixes.count(segment) == 0)
+        {
+            return false;
+        }
+        ++incomplete_count;
+    }
+    return incomplete_count == 1;
+}
+
+bool lattice_accepts_pinyin_segments(const Segments &segments)
+{
+    if (segments.empty())
+    {
+        return false;
+    }
+    const auto &valid_pinyin = intact_pinyin_set();
+    size_t incomplete = 0;
+    for (const auto &segment : segments)
+    {
+        if (valid_pinyin.count(segment) == 0)
+        {
+            ++incomplete;
+        }
+    }
+    if (incomplete == 0)
+    {
+        return true;
+    }
+    if (incomplete == 1)
+    {
+        return has_single_middle_initial(segments);
+    }
+    const size_t complete = segments.size() - incomplete;
+    if (segments.size() < 3 || complete == 0)
+    {
+        return false;
+    }
+    const auto &prefixes = prefix_pinyin_set();
+    return std::all_of(segments.begin(), segments.end(),
+                       [&](const std::string &segment) { return prefixes.count(segment) != 0; });
+}
+
+bool is_strict_shuangpin_initial(const std::string &segment)
+{
+    if (segment.empty() || intact_pinyin_set().count(segment) != 0)
+    {
+        return false;
+    }
+    return (segment.size() == 1 || is_two_letter_initial_token(segment)) && prefix_pinyin_set().count(segment) != 0;
+}
+
+bool shuangpin_lattice_accepts_segments(const Segments &segments)
+{
+    if (segments.size() < 2)
+    {
+        return false;
+    }
+    const auto &valid_pinyin = intact_pinyin_set();
+    bool has_incomplete = false;
+    for (const auto &segment : segments)
+    {
+        if (valid_pinyin.count(segment) != 0)
+        {
+            continue;
+        }
+        if (!is_strict_shuangpin_initial(segment))
+        {
+            return false;
+        }
+        has_incomplete = true;
+    }
+    return has_incomplete;
+}
+
 bool looks_like_jianpin_spelling(const std::string &pinyin)
 {
     // Manual delimiters express user-intent boundaries and never enter the

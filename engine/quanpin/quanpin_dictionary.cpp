@@ -1113,7 +1113,8 @@ std::vector<WordItem> QuanpinDictionary::query_series(const std::string &raw_inp
     // Google 解码器会把这些字母当声母另行猜读音，只给全是完整音节的输入用。
     const bool complete_segments = quanpin::has_only_complete_pinyin_segments(segments);
     const bool latin_segments = !complete_segments && latin_words()->covers_incomplete_segments(segments);
-    if (segments.size() >= 2 && (complete_segments || latin_segments))
+    const bool lattice_segments = quanpin::lattice_accepts_pinyin_segments(segments);
+    if (segments.size() >= 2 && (lattice_segments || latin_segments))
     {
         // 两条整句来源各出一句：词格（kenlm 三元模型打分）在前，Google 解码器在后。
         // 词格换成 sc.lm 之后整体比 Google 那条准，所以由它占首位；Google 那条保留，
